@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kader Studio | مُحسّن الصور بالذكاء الاصطناعي</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header class="header">
+    <h1>Kader Studio</h1>
+    <p>رفع دقة حقيقي بالذكاء الاصطناعي — إزالة البكسلات وتوضيح الصور</p>
+  </header>
+
+  <main class="container">
+    <section class="toolbar">
+      <label class="btn btn-primary" for="imageInput">📁 رفع صورة</label>
+      <input type="file" id="imageInput" accept="image/*" hidden>
+
+      <button id="enhanceBtn" class="btn btn-ai" disabled>✨ رفع الدقة (AI)</button>
+      <button id="resetBtn" class="btn" disabled>🔄 إعادة الأصل</button>
+      <button id="downloadBtn" class="btn btn-accent" disabled>⬇️ تحميل PNG</button>
+    </section>
+
+    <section class="preview-box" id="dropZone">
+      <div id="placeholderText" class="placeholder">
+        <div class="placeholder-icon">🖼️</div>
+        <p>اختر صورة أو اسحبها هنا للبدء</p>
+        <small>المعالجة تتم داخل متصفحك — لا تُرفع الصور لأي خادم</small>
+      </div>
+      <div id="imageContainer" class="image-container" hidden>
+        <img id="previewImage" alt="معاينة">
+      </div>
+      <div id="loadingOverlay" class="loading-overlay" hidden>
+        <div class="spinner"></div>
+        <p id="loadingText">جاري المعالجة...</p>
+      </div>
+    </section>
+
+    <footer class="status-bar">
+      <span id="statusText">✅ جاهز</span>
+    </footer>
+  </main>
+
+  <!-- TensorFlow.js -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+  <!-- UpscalerJS (Real-ESRGAN in browser) -->
+  <script src="https://cdn.jsdelivr.net/npm/upscaler@1.0.0/dist/browser/upscaler.min.js"></script>
+  <!-- App logic -->
+  <script src="script.js"></script>
+</body>
+</html>
