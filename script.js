@@ -3,6 +3,8 @@ let originalDataUrl = null;
 let processedDataUrl = null;
 let upscalerInstance = null;
 let timerInterval = null;
+let loadingBaseMessage = '';
+let loadingProgress = null;
 
 // ====== العناصر ======
 const imageInput = document.getElementById('imageInput');
@@ -18,7 +20,7 @@ const loadingText = document.getElementById('loadingText');
 const statusText = document.getElementById('statusText');
 const dropZone = document.getElementById('dropZone');
 
-// ====== إخفاء أولي مضمون (يحل أي كاش CSS قديم) ======
+// ====== إخفاء أولي مضمون ======
 loadingOverlay.hidden = true;
 loadingOverlay.style.display = 'none';
 imageContainer.hidden = true;
@@ -27,21 +29,40 @@ imageContainer.style.display = 'none';
 // ====== أدوات مساعدة ======
 function updateStatus(msg) { statusText.textContent = msg; }
 
+function renderLoading(sec) {
+  let text = loadingBaseMessage;
+  if (loadingProgress !== null) {
+    text = `🪄 إزالة الخلفية... ${loadingProgress}%`;
+  }
+  if (sec !== undefined) {
+    text += `\n\n⏱️ مضى: ${sec} ثانية`;
+  }
+  loadingText.textContent = text;
+}
+
 function showLoading(msg) {
-  loadingText.textContent = msg;
+  loadingBaseMessage = msg.split('\n⏱️')[0];
+  loadingProgress = null;
+  renderLoading();
   loadingOverlay.hidden = false;
   loadingOverlay.style.display = 'flex';
   if (timerInterval) clearInterval(timerInterval);
   const start = Date.now();
   timerInterval = setInterval(() => {
     const sec = Math.floor((Date.now() - start) / 1000);
-    const baseText = msg.split('\n⏱️')[0];
-    loadingText.textContent = `${baseText}\n\n⏱️ مضى: ${sec} ثانية`;
+    renderLoading(sec);
   }, 1000);
+}
+
+function setLoadingProgress(percent) {
+  loadingProgress = percent;
+  renderLoading();
 }
 
 function hideLoading() {
   if (timerInterval) clearInterval(timerInterval);
+  timerInterval = null;
+  loadingProgress = null;
   loadingOverlay.hidden = true;
   loadingOverlay.style.display = 'none';
 }
@@ -51,6 +72,35 @@ function setButtonsDisabled(disabled) {
   removeBgBtn.disabled = disabled;
   resetBtn.disabled = disabled;
   downloadBtn.disabled = disabled;
+}
+
+// ====== كشف المكتبات (آمن) ======
+function detectGlobals() {
+  return {
+    tf: typeof tf !== 'undefined',
+    Upscaler: typeof window.Upscaler !== 'undefined',
+    ESRGANThick2x: typeof window.ESRGANThick2x !== 'undefined',
+    ESRGANThick: typeof window.ESRGANThick !== 'undefined',
+    imglyRemoveBackground: typeof window.imglyRemoveBackground !== 'undefined',
+    imgly: typeof window.imgly !== 'undefined',
+  };
+}
+
+function getUpscalerModel() {
+  return (
+    window.ESRGANThick2x ||
+    window.ESRGANThick ||
+    window['@upscalerjs/esrgan-thick']
+  );
+}
+
+function getRemoveBgFunction() {
+  if (typeof window.imglyRemoveBackground === 'function') return window.imglyRemoveBackground;
+  if (window.imgly && typeof window.imgly.removeBackground === 'function') return window.imgly.removeBackground;
+  if (window.ImglyBackgroundRemoval && typeof window.ImglyBackgroundRemoval.removeBackground === 'function') {
+    return window.ImglyBackgroundRemoval.removeBackground;
+  }
+  return null;
 }
 
 // ====== تحميل الصورة ======
@@ -67,6 +117,7 @@ async function loadImageFile(file) {
     await displayImage(originalDataUrl);
     setButtonsDisabled(false);
     placeholderText.hidden = true;
+    placeholderText.style.display = 'none';
     imageContainer.hidden = false;
     imageContainer.style.display = 'flex';
     updateStatus(`✅ تم تحميل: ${file.name}`);
@@ -75,22 +126,34 @@ async function loadImageFile(file) {
 }
 
 function displayImage(dataUrl) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     previewImage.onload = () => resolve();
+    previewImage.onerror = () => reject(new Error('فشل عرض الصورة'));
     previewImage.src = dataUrl;
   });
 }
 
-// ====== رفع الدقة بالذكاء الاصطناعي (ESRGAN Thick) ======
+// ====== رفع الدقة بالذكاء الاصطناعي ======
 async function ensureUpscaler() {
   if (upscalerInstance) return upscalerInstance;
-  const Model = window.ESRGANThick2x || window['@upscalerjs/esrgan-thick'];
-  if (typeof Upscaler === 'undefined' || typeof Model === 'undefined') {
-    throw new Error('مكتبة الذكاء الاصطناعي لم تُحمّل. تحقق من اتصالك.');
+
+  if (typeof window.Upscaler === 'undefined') {
+    throw new Error('مكتبة Upscaler لم تُحمّل — تحقق من اتصالك');
   }
+  if (typeof tf === 'undefined') {
+    throw new Error('TensorFlow.js لم يُحمّل');
+  }
+  const Model = getUpscalerModel();
+  if (!Model) {
+    console.error('Globals check:', detectGlobals());
+    console.error('Candidate globals:', Object.keys(window).filter(k => /esrgan|upscal/i.test(k)));
+    throw new Error('نموذج ESRGAN لم يُحمّل — تحقق من اتصالك');
+  }
+
   updateStatus('⏳ تحميل نموذج ESRGAN Thick (~67MB)...');
   showLoading('⏳ تحميل نموذج ESRGAN Thick (~67MB)...\n\nمرة واحدة فقط — سيُخزن في المتصفح.\nلا تغلق الصفحة على بيانات الجوال.');
-  upscalerInstance = new Upscaler({ model: Model });
+
+  upscalerInstance = new window.Upscaler({ model: Model });
   if (typeof upscalerInstance.getModel === 'function') {
     await upscalerInstance.getModel();
   }
@@ -100,16 +163,14 @@ async function ensureUpscaler() {
 async function enhanceImage() {
   if (!originalDataUrl) return;
   setButtonsDisabled(true);
-
   try {
     const upscaler = await ensureUpscaler();
-
     showLoading('✨ جاري رفع الدقة بالذكاء الاصطناعي...\n\nنموذج ESRGAN Thick هو الأعلى جودة.\nقد تستغرق المعالجة دقائق على الجوال.');
 
     const img = new Image();
     await new Promise((resolve, reject) => {
       img.onload = resolve;
-      img.onerror = reject;
+      img.onerror = () => reject(new Error('فشل تحميل الصورة للمعالجة'));
       img.src = originalDataUrl;
     });
 
@@ -140,9 +201,8 @@ async function enhanceImage() {
 
     hideLoading();
     updateStatus(`✅ تم رفع الدقة إلى ${canvas.width}×${canvas.height} (${elapsed}ث)`);
-
   } catch (err) {
-    console.error(err);
+    console.error('enhanceImage failed:', err);
     hideLoading();
     updateStatus('❌ فشل رفع الدقة: ' + (err.message || 'خطأ'));
     alert('حدث خطأ أثناء رفع الدقة.\n\n' + (err.message || ''));
@@ -154,35 +214,40 @@ async function enhanceImage() {
 // ====== إزالة الخلفية ======
 async function removeBackground() {
   if (!originalDataUrl) return;
-  setButtonsDisabled(true);
 
+  const removeBg = getRemoveBgFunction();
+  if (!removeBg) {
+    console.error('imgly globals:', Object.keys(window).filter(k => /imgly|remov/i.test(k)));
+    alert('مكتبة إزالة الخلفية لم تُحمّل.\nتحقق من الاتصال بالإنترنت وأعد تحميل الصفحة.');
+    updateStatus('❌ مكتبة إزالة الخلفية غير متاحة');
+    return;
+  }
+
+  setButtonsDisabled(true);
   try {
     showLoading('🪄 تحميل نموذج إزالة الخلفية (~44MB)...\n\nسيبدأ التحميل ثم المعالجة تلقائياً.');
 
-    const res = await fetch(originalDataUrl);
-    const blob = await res.blob();
+    const blob = await (await fetch(originalDataUrl)).blob();
 
     const startTime = performance.now();
-    const resultBlob = await imglyRemoveBackground(blob, {
+    const resultBlob = await removeBg(blob, {
       progress: (key, current, total) => {
         if (total > 0) {
           const percent = Math.round((current / total) * 100);
-          loadingText.textContent = `🪄 تحميل/معالجة إزالة الخلفية... ${percent}%`;
+          setLoadingProgress(percent);
         }
-      }
+      },
     });
     const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
 
     const resultUrl = URL.createObjectURL(resultBlob);
     processedDataUrl = resultUrl;
-
     await displayImage(resultUrl);
 
     hideLoading();
     updateStatus(`✅ تمت إزالة الخلفية (${elapsed} ثانية)`);
-
   } catch (err) {
-    console.error(err);
+    console.error('removeBackground failed:', err);
     hideLoading();
     updateStatus('❌ فشل إزالة الخلفية: ' + (err.message || 'خطأ'));
     alert('حدث خطأ أثناء إزالة الخلفية.\n\n' + (err.message || ''));
@@ -235,4 +300,9 @@ dropZone.addEventListener('drop', (e) => {
   dropZone.classList.remove('dragover');
   const file = e.dataTransfer.files[0];
   if (file) loadImageFile(file);
+});
+
+// ====== فحص أولي عند تحميل الصفحة ======
+window.addEventListener('load', () => {
+  console.log('🔍 Globals check:', detectGlobals());
 });
