@@ -28,10 +28,7 @@ body {
   font-weight: 800;
 }
 
-.header p {
-  color: #aaa;
-  font-size: 0.95rem;
-}
+.header p { color: #aaa; font-size: 0.95rem; }
 
 .container { max-width: 1000px; margin: 0 auto; padding: 2rem 1rem; }
 
