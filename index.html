@@ -10,7 +10,7 @@
 
   <header class="header">
     <h1>Kader Studio</h1>
-    <p>رفع دقة حقيقي بالذكاء الاصطناعي — إزالة البكسلات وتوضيح الصور</p>
+    <p>رفع دقة حقيقي بالذكاء الاصطناعي — إزالة البكسلات وإزالة الخلفية</p>
   </header>
 
   <main class="container">
@@ -19,6 +19,7 @@
       <input type="file" id="imageInput" accept="image/*" hidden>
 
       <button id="enhanceBtn" class="btn btn-ai" disabled>✨ رفع الدقة (AI)</button>
+      <button id="removeBgBtn" class="btn btn-bg" disabled>🪄 إزالة الخلفية</button>
       <button id="resetBtn" class="btn" disabled>🔄 إعادة الأصل</button>
       <button id="downloadBtn" class="btn btn-accent" disabled>⬇️ تحميل PNG</button>
     </section>
@@ -45,8 +46,11 @@
 
   <!-- TensorFlow.js -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
-  <!-- UpscalerJS (Real-ESRGAN in browser) -->
-  <script src="https://cdn.jsdelivr.net/npm/upscaler@1.0.0/dist/browser/upscaler.min.js"></script>
+  <!-- UpscalerJS + نموذج ESRGAN Thick (الأقوى جودة) -->
+  <script src="https://cdn.jsdelivr.net/npm/@upscalerjs/esrgan-thick@latest/dist/umd/2x.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/upscaler@latest/dist/browser/umd/upscaler.min.js"></script>
+  <!-- مكتبة إزالة الخلفية -->
+  <script src="https://cdn.jsdelivr.net/npm/@imgly/background-removal@latest/dist/browser.min.js"></script>
   <!-- App logic -->
   <script src="script.js"></script>
 </body>
