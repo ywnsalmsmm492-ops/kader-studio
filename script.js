@@ -6,6 +6,13 @@ let timerInterval = null;
 let loadingBaseMessage = '';
 let loadingProgress = null;
 
+// ====== حدود الأمان (تجنب تجاوز WebGL / الذاكرة) ======
+const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+  || (navigator.maxTouchPoints > 1 && !window.matchMedia('(pointer: fine)').matches);
+
+const MAX_OUTPUT_DIM = IS_MOBILE ? 4096 : 8192; // الحد الأقصى لأبعاد الناتج بعد الرفع
+const MAX_BG_DIM = 4096;                        // الحد الأقصى لأبعاد إزالة الخلفية
+
 // ====== العناصر ======
 const imageInput = document.getElementById('imageInput');
 const enhanceBtn = document.getElementById('enhanceBtn');
@@ -81,8 +88,8 @@ function detectGlobals() {
     Upscaler: typeof window.Upscaler !== 'undefined',
     ESRGANThick2x: typeof window.ESRGANThick2x !== 'undefined',
     ESRGANThick: typeof window.ESRGANThick !== 'undefined',
+    removeBackground: typeof window.removeBackground === 'function',
     imglyRemoveBackground: typeof window.imglyRemoveBackground !== 'undefined',
-    imgly: typeof window.imgly !== 'undefined',
   };
 }
 
@@ -95,6 +102,7 @@ function getUpscalerModel() {
 }
 
 function getRemoveBgFunction() {
+  if (typeof window.removeBackground === 'function') return window.removeBackground;
   if (typeof window.imglyRemoveBackground === 'function') return window.imglyRemoveBackground;
   if (window.imgly && typeof window.imgly.removeBackground === 'function') return window.imgly.removeBackground;
   if (window.ImglyBackgroundRemoval && typeof window.ImglyBackgroundRemoval.removeBackground === 'function') {
@@ -133,6 +141,30 @@ function displayImage(dataUrl) {
   });
 }
 
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('فشل تحميل الصورة للمعالجة'));
+    img.src = src;
+  });
+}
+
+// ====== تصغير صورة (Canvas) — يُستخدم لتجنب تجاوز حدود WebGL ======
+async function downscaleImage(img, scale) {
+  const inW = Math.max(1, Math.floor(img.naturalWidth * scale));
+  const inH = Math.max(1, Math.floor(img.naturalHeight * scale));
+  const c = document.createElement('canvas');
+  c.width = inW;
+  c.height = inH;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, inW, inH);
+  const scaledImg = await loadImageElement(c.toDataURL('image/png'));
+  return { scaledImg, inW, inH };
+}
+
 // ====== رفع الدقة بالذكاء الاصطناعي ======
 async function ensureUpscaler() {
   if (upscalerInstance) return upscalerInstance;
@@ -163,23 +195,43 @@ async function ensureUpscaler() {
 async function enhanceImage() {
   if (!originalDataUrl) return;
   setButtonsDisabled(true);
+
   try {
     const upscaler = await ensureUpscaler();
     showLoading('✨ جاري رفع الدقة بالذكاء الاصطناعي...\n\nنموذج ESRGAN Thick هو الأعلى جودة.\nقد تستغرق المعالجة دقائق على الجوال.');
 
-    const img = new Image();
-    await new Promise((resolve, reject) => {
-      img.onload = resolve;
-      img.onerror = () => reject(new Error('فشل تحميل الصورة للمعالجة'));
-      img.src = originalDataUrl;
-    });
+    const img = await loadImageElement(originalDataUrl);
+
+    // ---- تقييد الأبعاد لتجنب تجاوز حد WebGL (16384) والذاكرة ----
+    const outW0 = img.naturalWidth * 2;
+    const outH0 = img.naturalHeight * 2;
+    let inputSource = img;
+    let wasDownscaled = false;
+    let downscaledTo = null;
+
+    if (outW0 > MAX_OUTPUT_DIM || outH0 > MAX_OUTPUT_DIM) {
+      const scale = Math.min(MAX_OUTPUT_DIM / outW0, MAX_OUTPUT_DIM / outH0);
+      const { scaledImg, inW, inH } = await downscaleImage(img, scale);
+      inputSource = scaledImg;
+      wasDownscaled = true;
+      downscaledTo = `${inW}×${inH}`;
+      updateStatus(`⚠️ الصورة كبيرة (${img.naturalWidth}×${img.naturalHeight}) — جاري تصغيرها إلى ${inW}×${inH} ثم رفع الدقة`);
+    }
 
     const startTime = performance.now();
-    const result = await upscaler.upscale(img);
+
+    // patchSize يقسم الصورة لأجزاء صغيرة (يمنع خطأ texture size)
+    const result = await upscaler.upscale(inputSource, {
+      patchSize: 128,
+      padding: 2,
+    });
+
     const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
 
     let canvas;
+    let tensorToDispose = null;
     if (typeof tf !== 'undefined' && result instanceof tf.Tensor) {
+      tensorToDispose = result;
       const [h, w] = result.shape;
       canvas = document.createElement('canvas');
       canvas.width = w;
@@ -189,18 +241,22 @@ async function enhanceImage() {
       canvas = result;
     } else if (result instanceof HTMLImageElement) {
       canvas = document.createElement('canvas');
-      canvas.width = result.width;
-      canvas.height = result.height;
+      canvas.width = result.naturalWidth || result.width;
+      canvas.height = result.naturalHeight || result.height;
       canvas.getContext('2d').drawImage(result, 0, 0);
     } else {
       throw new Error('نوع الناتج غير معروف');
     }
 
     processedDataUrl = canvas.toDataURL('image/png');
+    if (tensorToDispose) tensorToDispose.dispose();
+
     await displayImage(processedDataUrl);
 
     hideLoading();
-    updateStatus(`✅ تم رفع الدقة إلى ${canvas.width}×${canvas.height} (${elapsed}ث)`);
+    const note = wasDownscaled ? ` (تم تصغير الأصل إلى ${downscaledTo} تلقائياً)` : '';
+    updateStatus(`✅ تم رفع الدقة إلى ${canvas.width}×${canvas.height} (${elapsed}ث)${note}`);
+
   } catch (err) {
     console.error('enhanceImage failed:', err);
     hideLoading();
@@ -211,14 +267,38 @@ async function enhanceImage() {
   }
 }
 
+// ====== تجهيز Blob للمعالجة مع تقييد الأبعاد ======
+async function prepareBlobForProcessing(dataUrl, maxDim) {
+  const img = await loadImageElement(dataUrl);
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+
+  if (w <= maxDim && h <= maxDim) {
+    const res = await fetch(dataUrl);
+    return await res.blob();
+  }
+
+  const scale = Math.min(maxDim / w, maxDim / h);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.floor(w * scale));
+  c.height = Math.max(1, Math.floor(h * scale));
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+
+  return await new Promise((resolve) => c.toBlob(resolve, 'image/png'));
+}
+
 // ====== إزالة الخلفية ======
 async function removeBackground() {
   if (!originalDataUrl) return;
 
   const removeBg = getRemoveBgFunction();
   if (!removeBg) {
-    console.error('imgly globals:', Object.keys(window).filter(k => /imgly|remov/i.test(k)));
-    alert('مكتبة إزالة الخلفية لم تُحمّل.\nتحقق من الاتصال بالإنترنت وأعد تحميل الصفحة.');
+    console.error('Globals check:', detectGlobals());
+    console.error('imgly-related globals:', Object.keys(window).filter(k => /imgly|remov/i.test(k)));
+    alert('مكتبة إزالة الخلفية لم تُحمّل بعد.\n\nتحقق من الاتصال بالإنترنت، وإن استمرت المشكلة أعد تحميل الصفحة (Ctrl+Shift+R).');
     updateStatus('❌ مكتبة إزالة الخلفية غير متاحة');
     return;
   }
@@ -227,7 +307,7 @@ async function removeBackground() {
   try {
     showLoading('🪄 تحميل نموذج إزالة الخلفية (~44MB)...\n\nسيبدأ التحميل ثم المعالجة تلقائياً.');
 
-    const blob = await (await fetch(originalDataUrl)).blob();
+    const blob = await prepareBlobForProcessing(originalDataUrl, MAX_BG_DIM);
 
     const startTime = performance.now();
     const resultBlob = await removeBg(blob, {
@@ -246,6 +326,7 @@ async function removeBackground() {
 
     hideLoading();
     updateStatus(`✅ تمت إزالة الخلفية (${elapsed} ثانية)`);
+
   } catch (err) {
     console.error('removeBackground failed:', err);
     hideLoading();
@@ -302,7 +383,8 @@ dropZone.addEventListener('drop', (e) => {
   if (file) loadImageFile(file);
 });
 
-// ====== فحص أولي عند تحميل الصفحة ======
+// ====== فحص أولي عند تحميل الصفحة (بعد تحميل كل شيء) ======
 window.addEventListener('load', () => {
   console.log('🔍 Globals check:', detectGlobals());
+  setTimeout(() => console.log('🔍 Globals check (after module):', detectGlobals()), 3000);
 });
