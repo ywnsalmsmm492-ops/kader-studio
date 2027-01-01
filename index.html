@@ -44,14 +44,19 @@
     </footer>
   </main>
 
-  <!-- TensorFlow.js -->
+  <!-- 1) TensorFlow.js -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
-  <!-- UpscalerJS + ESRGAN Thick (الأقوى جودة) -->
-  <script src="https://cdn.jsdelivr.net/npm/@upscalerjs/esrgan-thick@latest/dist/umd/2x.min.js"></script>
+
+  <!-- 2) UpscalerJS (يجب أن يأتي قبل النموذج) -->
   <script src="https://cdn.jsdelivr.net/npm/upscaler@latest/dist/browser/umd/upscaler.min.js"></script>
-  <!-- إزالة الخلفية -->
+
+  <!-- 3) ESRGAN Thick model (بعد UpscalerJS) -->
+  <script src="https://cdn.jsdelivr.net/npm/@upscalerjs/esrgan-thick@latest/dist/umd/2x.min.js"></script>
+
+  <!-- 4) إزالة الخلفية -->
   <script src="https://cdn.jsdelivr.net/npm/@imgly/background-removal@latest/dist/browser.min.js"></script>
-  <!-- منطق التطبيق -->
+
+  <!-- 5) منطق التطبيق -->
   <script src="script.js"></script>
 </body>
 </html>
