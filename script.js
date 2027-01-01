@@ -1,7 +1,8 @@
 // ====== الحالة ======
 let originalDataUrl = null;
-let processedDataUrl = null; // الناتج الحالي (مرفوع الدقة أو منزوع الخلفية)
+let processedDataUrl = null;
 let upscalerInstance = null;
+let timerInterval = null;
 
 // ====== العناصر ======
 const imageInput = document.getElementById('imageInput');
@@ -17,10 +18,34 @@ const loadingText = document.getElementById('loadingText');
 const statusText = document.getElementById('statusText');
 const dropZone = document.getElementById('dropZone');
 
+// ====== إخفاء أولي مضمون (يحل أي كاش CSS قديم) ======
+loadingOverlay.hidden = true;
+loadingOverlay.style.display = 'none';
+imageContainer.hidden = true;
+imageContainer.style.display = 'none';
+
 // ====== أدوات مساعدة ======
 function updateStatus(msg) { statusText.textContent = msg; }
-function showLoading(msg) { loadingText.textContent = msg; loadingOverlay.hidden = false; }
-function hideLoading() { loadingOverlay.hidden = true; }
+
+function showLoading(msg) {
+  loadingText.textContent = msg;
+  loadingOverlay.hidden = false;
+  loadingOverlay.style.display = 'flex';
+  if (timerInterval) clearInterval(timerInterval);
+  const start = Date.now();
+  timerInterval = setInterval(() => {
+    const sec = Math.floor((Date.now() - start) / 1000);
+    const baseText = msg.split('\n⏱️')[0];
+    loadingText.textContent = `${baseText}\n\n⏱️ مضى: ${sec} ثانية`;
+  }, 1000);
+}
+
+function hideLoading() {
+  if (timerInterval) clearInterval(timerInterval);
+  loadingOverlay.hidden = true;
+  loadingOverlay.style.display = 'none';
+}
+
 function setButtonsDisabled(disabled) {
   enhanceBtn.disabled = disabled;
   removeBgBtn.disabled = disabled;
@@ -43,6 +68,7 @@ async function loadImageFile(file) {
     setButtonsDisabled(false);
     placeholderText.hidden = true;
     imageContainer.hidden = false;
+    imageContainer.style.display = 'flex';
     updateStatus(`✅ تم تحميل: ${file.name}`);
   };
   reader.readAsDataURL(file);
@@ -58,12 +84,16 @@ function displayImage(dataUrl) {
 // ====== رفع الدقة بالذكاء الاصطناعي (ESRGAN Thick) ======
 async function ensureUpscaler() {
   if (upscalerInstance) return upscalerInstance;
-  if (typeof Upscaler === 'undefined' || typeof ESRGANThick2x === 'undefined') {
+  const Model = window.ESRGANThick2x || window['@upscalerjs/esrgan-thick'];
+  if (typeof Upscaler === 'undefined' || typeof Model === 'undefined') {
     throw new Error('مكتبة الذكاء الاصطناعي لم تُحمّل. تحقق من اتصالك.');
   }
-  updateStatus('⏳ تحميل نموذج ESRGAN Thick (الأقوى جودة)...');
-  showLoading('⏳ تحميل نموذج ESRGAN Thick...\n\nقد يستغرق هذا وقتاً في المرة الأولى (حجم النموذج ~28 ميجابايت).\nسيُخزَّن في المتصفح للاستخدامات القادمة.');
-  upscalerInstance = new Upscaler({ model: ESRGANThick2x });
+  updateStatus('⏳ تحميل نموذج ESRGAN Thick (~67MB)...');
+  showLoading('⏳ تحميل نموذج ESRGAN Thick (~67MB)...\n\nمرة واحدة فقط — سيُخزن في المتصفح.\nلا تغلق الصفحة على بيانات الجوال.');
+  upscalerInstance = new Upscaler({ model: Model });
+  if (typeof upscalerInstance.getModel === 'function') {
+    await upscalerInstance.getModel();
+  }
   return upscalerInstance;
 }
 
@@ -74,7 +104,7 @@ async function enhanceImage() {
   try {
     const upscaler = await ensureUpscaler();
 
-    showLoading('✨ جاري رفع الدقة بالذكاء الاصطناعي...\n\nنموذج ESRGAN Thick هو الأبطأ لكنه الأعلى جودة.\nقد تستغرق العملية من 30 ثانية إلى عدة دقائق\nحسب حجم الصورة وقوة جهازك.');
+    showLoading('✨ جاري رفع الدقة بالذكاء الاصطناعي...\n\nنموذج ESRGAN Thick هو الأعلى جودة.\nقد تستغرق المعالجة دقائق على الجوال.');
 
     const img = new Image();
     await new Promise((resolve, reject) => {
@@ -87,7 +117,6 @@ async function enhanceImage() {
     const result = await upscaler.upscale(img);
     const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
 
-    // استخراج الصورة من الـ Tensor
     let canvas;
     if (typeof tf !== 'undefined' && result instanceof tf.Tensor) {
       const [h, w] = result.shape;
@@ -110,13 +139,13 @@ async function enhanceImage() {
     await displayImage(processedDataUrl);
 
     hideLoading();
-    updateStatus(`✅ تم رفع الدقة إلى ${canvas.width}×${canvas.height} بكسل (${elapsed} ثانية)`);
+    updateStatus(`✅ تم رفع الدقة إلى ${canvas.width}×${canvas.height} (${elapsed}ث)`);
 
   } catch (err) {
     console.error(err);
     hideLoading();
-    updateStatus('❌ فشل رفع الدقة: ' + (err.message || 'خطأ غير معروف'));
-    alert('حدث خطأ أثناء رفع الدقة.\n\n' + (err.message || '') + '\n\nتحقق من اتصالك وحاول مرة أخرى.');
+    updateStatus('❌ فشل رفع الدقة: ' + (err.message || 'خطأ'));
+    alert('حدث خطأ أثناء رفع الدقة.\n\n' + (err.message || ''));
   } finally {
     setButtonsDisabled(false);
   }
@@ -128,14 +157,20 @@ async function removeBackground() {
   setButtonsDisabled(true);
 
   try {
-    showLoading('🪄 جاري إزالة الخلفية بالذكاء الاصطناعي...\n\nقد تستغرق العملية من 5 إلى 30 ثانية\nحسب حجم الصورة وقوة جهازك.');
+    showLoading('🪄 تحميل نموذج إزالة الخلفية (~44MB)...\n\nسيبدأ التحميل ثم المعالجة تلقائياً.');
 
-    // تحويل data URL إلى Blob
     const res = await fetch(originalDataUrl);
     const blob = await res.blob();
 
     const startTime = performance.now();
-    const resultBlob = await imglyRemoveBackground(blob);
+    const resultBlob = await imglyRemoveBackground(blob, {
+      progress: (key, current, total) => {
+        if (total > 0) {
+          const percent = Math.round((current / total) * 100);
+          loadingText.textContent = `🪄 تحميل/معالجة إزالة الخلفية... ${percent}%`;
+        }
+      }
+    });
     const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
 
     const resultUrl = URL.createObjectURL(resultBlob);
@@ -149,8 +184,8 @@ async function removeBackground() {
   } catch (err) {
     console.error(err);
     hideLoading();
-    updateStatus('❌ فشل إزالة الخلفية: ' + (err.message || 'خطأ غير معروف'));
-    alert('حدث خطأ أثناء إزالة الخلفية.\n\n' + (err.message || '') + '\n\nتحقق من اتصالك وحاول مرة أخرى.');
+    updateStatus('❌ فشل إزالة الخلفية: ' + (err.message || 'خطأ'));
+    alert('حدث خطأ أثناء إزالة الخلفية.\n\n' + (err.message || ''));
   } finally {
     setButtonsDisabled(false);
   }
@@ -201,7 +236,3 @@ dropZone.addEventListener('drop', (e) => {
   const file = e.dataTransfer.files[0];
   if (file) loadImageFile(file);
 });
-
-// ====== ترحيب ======
-console.log('%c Kader Studio ', 'background: linear-gradient(90deg, #667eea, #f093fb); color: white; font-size: 1.3em; padding: 8px; border-radius: 4px; font-weight: bold;');
-console.log('✨ AI Image Upscaler + Background Remover — Powered by UpscalerJS (ESRGAN Thick) & @imgly/background-removal');
