@@ -47,14 +47,38 @@
   <!-- 1) TensorFlow.js -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
 
-  <!-- 2) UpscalerJS (يجب أن يأتي قبل النموذج) -->
+  <!-- 2) UpscalerJS (قبل النموذج) -->
   <script src="https://cdn.jsdelivr.net/npm/upscaler@latest/dist/browser/umd/upscaler.min.js"></script>
 
-  <!-- 3) ESRGAN Thick model (بعد UpscalerJS) -->
+  <!-- 3) نموذج ESRGAN Thick (بعد UpscalerJS) -->
   <script src="https://cdn.jsdelivr.net/npm/@upscalerjs/esrgan-thick@latest/dist/umd/2x.min.js"></script>
 
-  <!-- 4) إزالة الخلفية -->
-  <script src="https://cdn.jsdelivr.net/npm/@imgly/background-removal@latest/dist/browser.min.js"></script>
+  <!-- 4) إزالة الخلفية كـ ES Module (يحل مشكلة عدم ظهور الـ Global) -->
+  <script type="module">
+    async function loadBgRemoval() {
+      const urls = [
+        'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm',
+        'https://esm.sh/@imgly/background-removal@1.5.5',
+      ];
+      for (const url of urls) {
+        try {
+          const mod = await import(url);
+          const fn = mod.removeBackground
+            || (mod.default && mod.default.removeBackground)
+            || mod.default;
+          if (typeof fn === 'function') {
+            window.removeBackground = fn;
+            console.log('✅ bg removal loaded from', url);
+            return;
+          }
+        } catch (e) {
+          console.warn('⚠️ bg removal load failed from', url, e);
+        }
+      }
+      console.error('❌ Could not load background removal library');
+    }
+    loadBgRemoval();
+  </script>
 
   <!-- 5) منطق التطبيق -->
   <script src="script.js"></script>
